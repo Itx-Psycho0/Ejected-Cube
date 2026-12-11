@@ -140,7 +140,8 @@ export class Player {
     const m = this.model;
     m.root.position.set(this.pos.x, this.pos.y, 0);
     const pitch = clamp(this.vel.y * 0.0042, -0.55, 0.55);
-    this.roll = this.dodgeTime > 0 ? this.roll + dt * (Math.PI * 2) / 0.26 * this.dodgeDir : damp(this.roll % (Math.PI * 2), 0, 10, dt);
+    // After the roll, settle by the shortest way back to level (wrap to -PI..PI), never a reverse spin.
+    this.roll = this.dodgeTime > 0 ? this.roll + dt * (Math.PI * 2) / 0.26 * this.dodgeDir : damp(Math.atan2(Math.sin(this.roll), Math.cos(this.roll)), 0, 10, dt);
     m.body.rotation.z = damp(m.body.rotation.z, this.alive ? pitch : -0.9, 9, dt);
     m.body.rotation.x = damp(m.body.rotation.x, this.alive ? clamp(-this.vel.y * 0.0022, -0.3, 0.3) + this.roll : 0.6, 14, dt);
     m.body.position.y = Math.sin(this.time * 2.1) * 0.7;

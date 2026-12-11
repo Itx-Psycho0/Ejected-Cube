@@ -715,7 +715,7 @@ export class UI {
       ['world', 'Turn the page', 'Preview another world. The whole interface changes with it.'],
       ['hangar', 'Make it yours', 'Paint your craft, pick a trail, and buy upgrades with shards.'],
       ['missions', 'Missions', 'Three goals at a time. Finish one for shards and a new one takes its place.'],
-      ['journey', 'Journey', 'Once you pass a boss, you can start later runs from that checkpoint.'],
+      ['journey', 'Journey', 'In Checkpoints mode, start later runs from any level you have reached.'],
     ];
     let i = 0;
     const spot = h('<div class="spot"></div>');

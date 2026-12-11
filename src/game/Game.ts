@@ -56,9 +56,15 @@ interface Run {
   dodges: number;
   flares: number;
   boss: BossInfo | null;
+  /** Run seed (the date seed for daily runs), so level events can be replayed exactly. */
+  seed: number;
   /** Has the Blot's eye already looked in on this level? */
   eyeDone: boolean;
   eyeAt: number;
+  /** Rolled once per level from the seed: does the eye open, does a surge hit, and where. */
+  eyeOn: boolean;
+  eyeX: number;
+  surgeOn: boolean;
   tauntDone: boolean;
   grazes: number;
   /** Ink surge: seconds left (0 = none), whether this level had one, when it hits. */
@@ -255,10 +261,11 @@ export class Game {
       floorAt: (x) => this.ground.floorAt(x),
       difficulty: 1,
       onContact: (e) => this.hurt(e.contactDamage * (this.run?.def.enemyDamage ?? 1)),
-      onExplosion: (x, y, r, dmg) => this.explosion(x, y, r, dmg),
+      onExplosion: (x, y, r, dmg, byPlayer) => this.explosion(x, y, r, dmg, byPlayer),
       onKill: (e, by) => this.onEnemyKilled(e, by),
       aimRate: 0,
       hunt: 0,
+      damage: 1,
     };
     this.bossCtx = {
       player: this.player,
@@ -311,10 +318,11 @@ export class Game {
     }
   }
 
-  private pickTheme(): ThemeDef {
+  /** `fresh`: a daily run's first world must come from the seed alone, not from the world on screen. */
+  private pickTheme(fresh = false): ThemeDef {
     const s = this.save.data.settings;
     if (s.lockTheme !== 'random') return THEMES[s.lockTheme];
-    return THEMES[randomTheme(s.themePool, this.theme.id, () => this.rnd.next())];
+    return THEMES[randomTheme(s.themePool, fresh ? undefined : this.theme.id, () => this.rnd.next())];
   }
 
   private noteWorld(t: ThemeId) {
@@ -347,7 +355,8 @@ export class Game {
     });
     ui.events.on('resume', () => this.setPaused(false));
     ui.events.on('restart', () => {
-      if (this.mode !== 'dead') this.commitRun(true);
+      // A finished journey (victory) is a real result, not an abandoned run.
+      if (this.mode !== 'dead') this.commitRun(this.mode !== 'victory');
       const daily = this.run?.daily ?? false;
       // Checkpoints: retry the level you were on. Classic and daily: from the top.
       const level = daily || this.save.data.settings.progress === 'classic' ? 1 : (this.run?.level ?? 1);
@@ -358,7 +367,7 @@ export class Game {
       this.levelComplete();
     });
     ui.events.on('menu', () => {
-      if (['play', 'boss', 'transition', 'intro', 'victory'].includes(this.mode)) this.commitRun(true);
+      if (['play', 'boss', 'bossIntro', 'transition', 'intro', 'victory'].includes(this.mode)) this.commitRun(this.mode !== 'victory');
       this.enterMenu(false);
     });
     ui.events.on('settings', (s) => this.applySettings(s));
@@ -586,7 +595,10 @@ export class Game {
     this.rnd.reseed(seed);
     this.enemies.seed(seed + 1);
     this.pickups.seed(seed + 2);
-    const next = tutorial ? THEMES.paper : this.pickTheme();
+    this.cellRnd.reseed(seed + 3);
+    this.dropRnd.reseed(seed + 4);
+    // The last page of each journey is the Blot's own world, however you get there.
+    const next = tutorial ? THEMES.paper : levelDef(level).bossSlot === 4 ? THEMES.ink : this.pickTheme(daily);
     this.ui.show('none');
     void this.ui
       .pageTurn(next, tutorial ? 'Practice page' : `Level ${level}`, next.name, () => {
@@ -611,15 +623,19 @@ export class Game {
           dodges: 0,
           flares: 0,
           boss: null,
+          seed,
           eyeDone: false,
-          eyeAt: 0.3 + Math.random() * 0.4,
+          eyeAt: 0,
+          eyeOn: false,
+          eyeX: 0,
+          surgeOn: false,
           tauntDone: false,
           grazes: 0,
           levelKills: 0,
           quotaNag: 0,
           surge: 0,
           surgeDone: false,
-          surgeAt: 0.4 + Math.random() * 0.25,
+          surgeAt: 0,
           surgeKills: 0,
           rageShown: false,
           worlds: new Set(),
@@ -627,6 +643,7 @@ export class Game {
           tutorial: tutorial ? 0 : -1,
           tutorialCount: 0,
         };
+        this.rollLevelEvents();
         this.applyTheme(next, true);
         this.noteWorld(next.id);
         this.player.reset(statsFor(this.save.data.upgrades));
@@ -833,6 +850,7 @@ export class Game {
     this.enemyCtx.scrollSpeed = inBoss ? BASE_SPEED * 0.5 : this.scrollSpeed;
     this.enemyCtx.darkness = 0;
     this.enemyCtx.difficulty = def.bulletSpeed;
+    this.enemyCtx.damage = def.enemyDamage;
     const progress = this.levelProgress();
     this.enemyCtx.aimRate = !inBoss && !transition && !tut && this.mode === 'play' ? def.aimRate : 0;
     this.enemyCtx.hunt = tut ? 0 : def.hunt;
@@ -854,8 +872,8 @@ export class Game {
     // The Blot looks in on later levels.
     if (!run.eyeDone && run.level >= 4 && !inBoss && !tut && progress > run.eyeAt) {
       run.eyeDone = true;
-      if (Math.random() < 0.7) {
-        this.eye.open(this.bounds.x * (0.2 + Math.random() * 0.4));
+      if (run.eyeOn) {
+        this.eye.open(this.bounds.x * run.eyeX);
         audio.whisper();
         if (!run.tauntDone) {
           run.tauntDone = true;
@@ -867,7 +885,7 @@ export class Game {
     // Ink surge: the Blot floods the page for a few seconds. Double score while it lasts.
     if (!run.surgeDone && run.level >= 4 && def.bossSlot < 0 && !inBoss && !tut && !transition && progress > run.surgeAt) {
       run.surgeDone = true;
-      if (Math.random() < 0.8) this.startSurge();
+      if (run.surgeOn) this.startSurge();
     }
     if (run.surge > 0) {
       run.surge -= dt;
@@ -998,6 +1016,11 @@ export class Game {
     // Player shots vs creatures and the boss (swept, so fast bolts never tunnel).
     for (const s of this.projectiles.shots.items) {
       if (!s.active) continue;
+      // A lost craft's bolts hit nothing: no kills or boss finish after death.
+      if (!p.alive) {
+        s.active = false;
+        continue;
+      }
       let consumed = false;
       for (const e of this.enemies.list) {
         if (!e.active) continue;
@@ -1052,7 +1075,7 @@ export class Game {
           if (hb) {
             const sx = hb.x - hb.r * 0.6;
             const n = this.boss.phase2 ? 5 : 3;
-            this.projectiles.fan('orb', sx, hb.y, p.pos.x - sx, p.pos.y - hb.y, n, 0.32, 170 * this.run.def.bulletSpeed, { radius: 3, damage: 11 });
+            this.projectiles.fan('orb', sx, hb.y, p.pos.x - sx, p.pos.y - hb.y, n, 0.32, 170 * this.run.def.bulletSpeed, { radius: 3, damage: 11 * this.run.def.bossDifficulty });
             audio.enemyHit();
           }
         }
@@ -1062,7 +1085,7 @@ export class Game {
           if (!hb.harmful) continue;
           const r = hb.r + p.radius * 0.7;
           if ((hb.x - p.pos.x) ** 2 + (hb.y - p.pos.y) ** 2 < r * r) {
-            this.hurt(15);
+            this.hurt(15 * this.run.def.bossDifficulty);
             break;
           }
         }
@@ -1078,7 +1101,8 @@ export class Game {
         audio.bossRoar();
         audio.setIntensity(1);
       }
-      if (this.boss.state === 'dead') this.onBossDefeated();
+      // A boss that finishes dying after the craft is lost doesn't turn the page.
+      if (this.boss.state === 'dead' && this.mode !== 'dead') this.onBossDefeated();
     }
 
     // Near misses with creatures count too.
@@ -1149,6 +1173,9 @@ export class Game {
    * at random while the laser isn't full.
    */
   private bossAim = 3;
+  /** Separate seeded streams, so player-dependent events never shift the level rolls. */
+  private cellRnd = new Random();
+  private dropRnd = new Random();
   private cellTimer = 0;
   private cellRandom = 20;
   private directLaserCells(dt: number) {
@@ -1164,9 +1191,9 @@ export class Game {
     const low = p.laser < 0.3;
     if ((low && this.cellTimer <= 0) || (p.laser < 0.85 && this.cellRandom <= 0)) {
       const b = this.bounds;
-      this.pickups.spawn('laser', b.x + 40, (Math.random() * 2 - 1) * b.y * 0.55);
+      this.pickups.spawn('laser', b.x + 40, this.cellRnd.range(-1, 1) * b.y * 0.55);
       this.cellTimer = 2.5;
-      this.cellRandom = 16 + Math.random() * 12;
+      this.cellRandom = this.cellRnd.range(16, 28);
       if (low) this.hintOnce('laser-cell', 'Laser running low: grab the glowing laser cell.', 4);
     }
   }
@@ -1202,6 +1229,8 @@ export class Game {
   }
 
   private hurt(amount: number) {
+    // Page turns and the Blot's lines: you can't shoot back, so nothing can hurt you.
+    if (this.mode === 'transition') return;
     const p = this.player;
     const hadShield = p.shieldCharges > 0;
     const dealt = p.damage(amount * DIFFICULTY[this.save.data.settings.difficulty].damageTaken);
@@ -1220,14 +1249,14 @@ export class Game {
     }
   }
 
-  private explosion(x: number, y: number, radius: number, damage: number) {
+  private explosion(x: number, y: number, radius: number, damage: number, byPlayer: boolean) {
     this.flash.trigger(x, y, 0xff8a3a, 1.6);
     this.rig.addTrauma(0.4);
     audio.explode(1.2);
     const p = this.player;
     if (Math.hypot(p.pos.x - x, p.pos.y - y) < radius + p.radius) this.hurt(damage * (this.run?.def.enemyDamage ?? 1));
     for (const e of this.enemies.list) {
-      if (e.active && Math.hypot(e.pos.x - x, e.pos.y - y) < radius + e.radius) this.enemies.hit(e, 5, this.enemyCtx, true);
+      if (e.active && Math.hypot(e.pos.x - x, e.pos.y - y) < radius + e.radius) this.enemies.hit(e, 5, this.enemyCtx, byPlayer);
     }
   }
 
@@ -1251,7 +1280,7 @@ export class Game {
     this.save.data.stats.kills++;
     this.missionAdd('kills');
     if (e.elite) {
-      this.pickups.spawn(Math.random() < 0.6 ? 'shard' : 'repair', e.pos.x, e.pos.y);
+      this.pickups.spawn(this.dropRnd.chance(0.6) ? 'shard' : 'repair', e.pos.x, e.pos.y);
       this.particles.burst(this.v3.set(e.pos.x, e.pos.y, 2), { count: 20, color: 0x0a0a12, speed: 120, size: 9, life: 1.2, drag: 2, smoke: true });
     }
   }
@@ -1435,7 +1464,20 @@ export class Game {
     this.levelComplete(slot >= 0 && slot < 4 ? slot : -1);
   }
 
-  /** Gate reached: bank progress, turn the page to the next level and world. */
+  /**
+   * The eye and the ink surge are rolled from the run seed and the level number,
+   * not from live randomness, so every daily runner meets the same events.
+   */
+  private rollLevelEvents() {
+    const run = this.run;
+    const r = new Random((run.seed ^ Math.imul(run.level + 1, 0x9e3779b1)) >>> 0);
+    run.eyeAt = r.range(0.3, 0.7);
+    run.eyeOn = r.chance(0.7);
+    run.eyeX = r.range(0.2, 0.6);
+    run.surgeAt = r.range(0.4, 0.65);
+    run.surgeOn = r.chance(0.8);
+  }
+
   /** Level progress: time flown and creatures destroyed both have to be done. */
   private levelProgress() {
     const run = this.run;
@@ -1456,7 +1498,7 @@ export class Game {
 
   private levelComplete(villain = -1) {
     const run = this.run;
-    if (!run.hurtThisLevel) this.missionAdd('clean');
+    if (!run.hurtThisLevel && run.level >= 1) this.missionAdd('clean');
     run.score += 1000 * run.level;
     this.player.laser = Math.min(1, this.player.laser + 0.25);
     run.level++;
@@ -1473,11 +1515,10 @@ export class Game {
     // The last page of each journey is always the Blot's own world.
     const next = run.def.bossSlot === 4 ? THEMES.ink : this.pickTheme();
     run.eyeDone = false;
-    run.eyeAt = 0.3 + Math.random() * 0.4;
     run.levelKills = 0;
     run.quotaNag = 0;
     run.surgeDone = false;
-    run.surgeAt = 0.4 + Math.random() * 0.25;
+    this.rollLevelEvents();
     run.rageShown = false;
     this.endSurge(false);
     // The Blot speaks over the page you just saved, then the page turns.
@@ -1604,6 +1645,10 @@ export class Game {
     this.modeTime = 0;
     this.loop.timeScale = 0.35;
     this.endSurge(false);
+    // Bolts already in flight must not score kills (or finish a boss) after death.
+    this.projectiles.clearAll();
+    this.endWarning?.();
+    this.endWarning = undefined;
     this.ui.banner('The light flickers', 'the ink closes in', 'ink', 1.2);
     audio.setIntensity(0);
     audio.death();

@@ -71,12 +71,14 @@ export interface EnemyContext {
   floorAt: (x: number) => number;
   difficulty: number;
   onContact: (e: Enemy) => void;
-  onExplosion: (x: number, y: number, radius: number, damage: number) => void;
+  onExplosion: (x: number, y: number, radius: number, damage: number, byPlayer: boolean) => void;
   onKill: (e: Enemy, byPlayer: boolean) => void;
   /** Aimed shots per creature per second (0 = none). Sitting still gets you hit. */
   aimRate: number;
   /** Share of spawns that come in on the player's current line (0..1). */
   hunt: number;
+  /** Level damage multiplier for creature shots (matches contact damage). */
+  damage: number;
 }
 
 
@@ -254,7 +256,7 @@ export class Enemies {
     this.v3.set(e.pos.x, e.pos.y, 0);
     const big = e.kind === 'mine' || e.kind === 'debris';
     this.particles.explosion(this.v3, spec.color, big ? 1.3 : 0.7);
-    if (e.kind === 'mine') ctx.onExplosion(e.pos.x, e.pos.y, 55, 16);
+    if (e.kind === 'mine') ctx.onExplosion(e.pos.x, e.pos.y, 55, 16, byPlayer);
     if (e.kind === 'urchin') this.projectiles.radial('spike', e.pos.x, e.pos.y, 8, 90, e.phase, { radius: 1.6, damage: 0, life: 0.5 });
     ctx.onKill(e, byPlayer);
   }
@@ -354,7 +356,7 @@ export class Enemies {
             e.scale = Math.min(2.3, e.scale + dt * 2.2);
             if (e.scale >= 2.3) {
               e.state = 2;
-              this.projectiles.radial('spike', e.pos.x, e.pos.y, 8 + Math.round(ctx.difficulty * 2), 120 * ctx.difficulty, e.phase, { radius: 2.2, damage: 8 });
+              this.projectiles.radial('spike', e.pos.x, e.pos.y, 8 + Math.round(ctx.difficulty * 2), 120 * ctx.difficulty, e.phase, { radius: 2.2, damage: 8 * ctx.damage });
               e.hp = 0;
               this.kill(e, ctx, false);
               continue;
@@ -386,7 +388,7 @@ export class Enemies {
             const dy = p.pos.y - e.pos.y;
             const d = Math.hypot(dx, dy) || 1;
             const sp = 150 * ctx.difficulty;
-            this.projectiles.spawnBullet(e.elite ? 'ink' : 'orb', e.pos.x - e.radius, e.pos.y, (dx / d) * sp, (dy / d) * sp, { radius: 2.8, damage: 9 });
+            this.projectiles.spawnBullet(e.elite ? 'ink' : 'orb', e.pos.x - e.radius, e.pos.y, (dx / d) * sp, (dy / d) * sp, { radius: 2.8, damage: 9 * ctx.damage });
           }
         }
       }

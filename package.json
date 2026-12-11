@@ -1,7 +1,7 @@
 {
   "name": "ejected-cube",
   "version": "2.0.0",
-  "description": "Ejected Cube - a 3D flying shooter through ten randomly chosen art-style worlds, built with Three.js and TypeScript.",
+  "description": "Ejected Cube - a 3D flying shooter through fifteen randomly chosen art-style worlds, built with Three.js and TypeScript.",
   "private": true,
   "type": "module",
   "scripts": {
